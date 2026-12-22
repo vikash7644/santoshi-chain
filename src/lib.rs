@@ -88,7 +88,7 @@ impl Transaction {
 
     fn encode_into(&self, out: &mut String) {
         out.push_str(&format!(
-            "{}:{}{}:{}{}:{}:{}:{};",
+            "{}:{}{}:{}{}:{}:{}:{}:{};",
             self.from.len(), self.from,
             self.to.len(), self.to,
             self.amount, self.nonce, self.public_key.len(), self.public_key,
