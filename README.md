@@ -5,23 +5,20 @@ Santoshi Chain is an experimental, independent blockchain prototype written in R
 ## Current status: v0.1 prototype
 
 Implemented:
-- Deterministic SHA-256 block hashing.
-- Genesis block creation and proof-of-work mining (prototype difficulty 0..=6).
+- Deterministic SHA-256 block hashing, genesis creation, and prototype proof-of-work mining.
 - Sequential block linking and hash/chain validation.
 - Ed25519 transaction signing and signature verification.
-- Deterministic prototype wallet-address derivation from an Ed25519 public key.
-- Sender-address binding and positive-amount checks for signed transfers.
-- Bounded in-memory transaction pool with signature validation, duplicate rejection, capacity limits, and removal of confirmed transactions.
-- GitHub Actions workflow for formatting, Clippy, tests, and the CLI demo.
+- Deterministic experimental wallet-address derivation and sender/public-key binding.
+- Bounded in-memory transaction pool with signature checks, duplicate rejection, and capacity limits.
+- Account-state prototype with balances, exact sequential nonces, insufficient-funds checks, overflow checks, and atomic batch application.
+- Tests for replayed transactions, incorrect nonces, insufficient funds, and failed-batch rollback.
 
-Not implemented yet:
-- Account balances, state execution, transaction fees, and nonce/replay protection.
-- Double-spend prevention and consensus rules for selecting competing chains.
-- Secure wallet key generation, encrypted key storage, and recovery.
-- Peer-to-peer networking, synchronization, and persistent storage.
-- Block explorer and production-grade operational security.
-
-The transaction pool is an in-memory prototype. It does not check account balances or prevent spending the same funds twice. The address format is experimental and is not a finalized network standard.
+Important limitations:
+- The account-state engine is currently a library component; it is not yet committed into block validation or persistent node state.
+- There is no canonical genesis allocation, fee policy, peer consensus, or fork-choice rule.
+- The transaction pool does not reserve balances, so pending transactions can conflict until state execution.
+- Wallet key generation/storage/recovery, peer networking, persistence, and explorer UI are not implemented.
+- The address format and protocol are experimental and may change.
 
 This software is for education and test development only. Do not use it to store or transfer real funds.
 
@@ -40,9 +37,9 @@ cargo run --release
 
 ## Next engineering milestones
 
-1. Deterministic account-state model and balance validation.
-2. Nonce/replay protection and double-spend tests.
-3. Persistent chain storage.
-4. Peer-to-peer node communication and synchronization.
-5. Wallet and explorer interfaces.
-6. Independent security review before any public-value deployment.
+1. Integrate state execution into block validation and define deterministic genesis state.
+2. Make transaction-pool admission account-state aware.
+3. Add persistence and crash-recovery tests.
+4. Build peer-to-peer networking, synchronization, and fork-choice rules.
+5. Build wallet and explorer interfaces.
+6. Obtain an independent security review before any public-value deployment.
