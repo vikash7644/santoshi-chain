@@ -1,0 +1,12 @@
+[package]
+name = "santoshi-chain"
+version = "0.1.0"
+edition = "2021"
+description = "Experimental proof-of-work blockchain prototype"
+
+[dependencies]
+sha2 = "0.10"
+
+[profile.release]
+lto = true
+codegen-units = 1
