@@ -5,6 +5,6 @@ fn main() {
     println!("Santoshi Chain prototype v0.1");
     println!("Genesis: {}", chain.latest_block().hash);
     println!("Chain valid: {}", chain.is_valid());
-    println!("Wallet address derivation and signed-transfer validation are available in the library.");
-    println!("No balances, transaction pool, or peer network are implemented yet.");
+    println!("Signed transactions and a bounded in-memory transaction pool are available in the library.");
+    println!("Balances, double-spend prevention, persistence, and peer networking are not implemented yet.");
 }
