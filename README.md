@@ -2,30 +2,34 @@
 
 Santoshi Chain is an experimental, independent blockchain prototype written in Rust.
 
-## Current status: v0.1 foundation
+## Current status: v0.1 prototype
 
 Implemented:
-- Deterministic SHA-256 block hashing.\n- Ed25519 transaction signing and signature verification helpers.
-- Genesis block creation.
-- Proof-of-work mining with configurable prototype difficulty.
-- Sequential block linking and chain validation.
-- A small command-line demo.
-- GitHub Actions checks for formatting, Clippy, tests, and the demo.
+- Deterministic SHA-256 block hashing.
+- Genesis block creation and proof-of-work mining (prototype difficulty 0..=6).
+- Sequential block linking and hash/chain validation.
+- Ed25519 transaction signing and signature verification.
+- Deterministic prototype wallet-address derivation from an Ed25519 public key.
+- Sender-address binding and positive-amount checks for signed transfers.
+- Bounded in-memory transaction pool with signature validation, duplicate rejection, capacity limits, and removal of confirmed transactions.
+- GitHub Actions workflow for formatting, Clippy, tests, and the CLI demo.
 
 Not implemented yet:
-- Address derivation/binding, secure key generation and encrypted key storage.
-- Account balances, transaction validation, and a consensus/economic policy.
-- Peer-to-peer node networking and chain synchronization.
-- Persistent storage, wallet, and block explorer.
+- Account balances, state execution, transaction fees, and nonce/replay protection.
+- Double-spend prevention and consensus rules for selecting competing chains.
+- Secure wallet key generation, encrypted key storage, and recovery.
+- Peer-to-peer networking, synchronization, and persistent storage.
+- Block explorer and production-grade operational security.
 
-This is an educational test prototype. Do not use it for real funds or production.
-The current demo transaction remains unsigned and does not prevent overspending. The library now has Ed25519 signing/verification helpers, but block admission does not yet enforce them or bind sender strings to public keys.
+The transaction pool is an in-memory prototype. It does not check account balances or prevent spending the same funds twice. The address format is experimental and is not a finalized network standard.
+
+This software is for education and test development only. Do not use it to store or transfer real funds.
 
 ## Requirements
 
 - Rust stable toolchain (Cargo included).
 
-## Run locally
+## Run and test
 
 ```sh
 cargo fmt --all -- --check
@@ -34,10 +38,11 @@ cargo test --all-targets
 cargo run --release
 ```
 
-## Design notes
+## Next engineering milestones
 
-The initial prototype uses proof of work only to demonstrate block creation and
-hash-linked validation. It is not a production consensus implementation. Future
-work must add signed transactions, deterministic state transitions, persistence,
-peer networking, adversarial tests, and an independent security review before
-any public-value deployment.
+1. Deterministic account-state model and balance validation.
+2. Nonce/replay protection and double-spend tests.
+3. Persistent chain storage.
+4. Peer-to-peer node communication and synchronization.
+5. Wallet and explorer interfaces.
+6. Independent security review before any public-value deployment.
