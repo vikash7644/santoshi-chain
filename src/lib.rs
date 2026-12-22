@@ -63,6 +63,12 @@ impl Transaction {
         verifying_key.verify(&self.signing_bytes(), &signature).is_ok()
     }
 
+    /// Checks the signature and binds the sender to the signing public key.
+    pub fn is_valid_transfer(&self) -> bool {
+        self.amount > 0 && self.from == address_from_public_key(&self.public_key)
+            && self.verify_signature()
+    }
+
     fn encode_into(&self, out: &mut String) {
         out.push_str(&format!(
             "{}:{}{}:{}{}:{}:{}:{};",
@@ -72,6 +78,13 @@ impl Transaction {
             self.signature
         ));
     }
+}
+
+/// Deterministic prototype address derived from an Ed25519 public key.
+pub fn address_from_public_key(public_key_hex: &str) -> String {
+    let Ok(public_key) = from_hex::<32>(public_key_hex) else { return String::new(); };
+    let digest = Sha256::digest(public_key);
+    format!("santoshi{}", to_hex(&digest[..20]))
 }
 
 fn to_hex(bytes: &[u8]) -> String {
@@ -180,7 +193,8 @@ impl Blockchain {
             if current.index != previous.index + 1
                 || current.previous_hash != previous.hash
                 || !current.has_valid_hash()
-                || !current.hash.starts_with(&"0".repeat(self.difficulty)) {
+                || !current.hash.starts_with(&"0".repeat(self.difficulty))
+                || current.transactions.iter().any(|tx| !tx.is_valid_transfer()) {
                 return false;
             }
         }
@@ -204,7 +218,10 @@ mod tests {
     fn mines_and_links_blocks() {
         let mut chain = Blockchain::new(2);
         let first_hash = chain.latest_block().hash.clone();
-        chain.add_block(1_700_000_001, vec![Transaction::new("alice", "bob", 25)]);
+        let key = SigningKey::from_bytes(&[3u8; 32]);
+        let sender = address_from_public_key(&to_hex(key.verifying_key().as_bytes()));
+        let tx = Transaction::sign(sender, "bob", 25, &key);
+        chain.add_block(1_700_000_001, vec![tx]);
         assert_eq!(chain.latest_block().previous_hash, first_hash);
         assert!(chain.is_valid());
     }
@@ -212,7 +229,9 @@ mod tests {
     #[test]
     fn detects_tampering() {
         let mut chain = Blockchain::new(1);
-        chain.add_block(1, vec![Transaction::new("alice", "bob", 10)]);
+        let key = SigningKey::from_bytes(&[4u8; 32]);
+        let sender = address_from_public_key(&to_hex(key.verifying_key().as_bytes()));
+        chain.add_block(1, vec![Transaction::sign(sender, "bob", 10, &key)]);
         chain.blocks[1].transactions[0].amount = 999;
         assert!(!chain.is_valid());
     }
@@ -237,4 +256,19 @@ mod tests {
         let tx = Transaction::new("alice", "bob", 25);
         assert!(!tx.verify_signature());
     }
+    #[test]
+    fn rejects_sender_not_bound_to_public_key() {
+        let key = SigningKey::from_bytes(&[5u8; 32]);
+        let tx = Transaction::sign("alice", "bob", 10, &key);
+        assert!(tx.verify_signature());
+        assert!(!tx.is_valid_transfer());
+    }
+
+    #[test]
+    fn rejects_unsigned_transaction_in_chain() {
+        let mut chain = Blockchain::new(1);
+        chain.add_block(1, vec![Transaction::new("alice", "bob", 10)]);
+        assert!(!chain.is_valid());
+    }
+
 }
