@@ -1,3 +1,4 @@
+use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use sha2::{Digest, Sha256};
 
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -7,18 +8,84 @@ pub struct Transaction {
     pub from: String,
     pub to: String,
     pub amount: u64,
+    pub public_key: String,
+    pub signature: String,
 }
 
 impl Transaction {
+    /// Creates an unsigned transaction. It is useful for constructing test data,
+    /// but must not be accepted for value transfer.
     pub fn new(from: impl Into<String>, to: impl Into<String>, amount: u64) -> Self {
-        Self { from: from.into(), to: to.into(), amount }
+        Self {
+            from: from.into(),
+            to: to.into(),
+            amount,
+            public_key: String::new(),
+            signature: String::new(),
+        }
+    }
+
+    /// Creates a transaction signed by an Ed25519 key.
+    pub fn sign(
+        from: impl Into<String>,
+        to: impl Into<String>,
+        amount: u64,
+        signing_key: &SigningKey,
+    ) -> Self {
+        let mut tx = Self::new(from, to, amount);
+        tx.public_key = to_hex(signing_key.verifying_key().as_bytes());
+        tx.signature = to_hex(&signing_key.sign(&tx.signing_bytes()).to_bytes());
+        tx
+    }
+
+    fn signing_bytes(&self) -> Vec<u8> {
+        format!(
+            "SANTOSHI-TX|{}|{}|{}|{}",
+            self.from.len(), self.from, self.to.len(), self.to
+        )
+        .into_bytes()
+        .into_iter()
+        .chain(self.amount.to_be_bytes())
+        .collect()
+    }
+
+    pub fn verify_signature(&self) -> bool {
+        let Ok(public_key_bytes) = from_hex::<32>(&self.public_key) else {
+            return false;
+        };
+        let Ok(signature_bytes) = from_hex::<64>(&self.signature) else {
+            return false;
+        };
+        let Ok(verifying_key) = VerifyingKey::from_bytes(&public_key_bytes) else {
+            return false;
+        };
+        let signature = Signature::from_bytes(&signature_bytes);
+        verifying_key.verify(&self.signing_bytes(), &signature).is_ok()
     }
 
     fn encode_into(&self, out: &mut String) {
-        // Length-prefix strings so transaction boundaries are unambiguous.
-        out.push_str(&format!("{}:{}{}:{}{};", self.from.len(), self.from,
-            self.to.len(), self.to, self.amount));
+        out.push_str(&format!(
+            "{}:{}{}:{}{}:{}:{}:{};",
+            self.from.len(), self.from,
+            self.to.len(), self.to,
+            self.amount, self.public_key.len(), self.public_key,
+            self.signature
+        ));
     }
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn from_hex<const N: usize>(value: &str) -> Result<[u8; N], ()> {
+    if value.len() != N * 2 { return Err(()); }
+    let mut output = [0u8; N];
+    for (index, byte) in output.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16)
+            .map_err(|_| ())?;
+    }
+    Ok(output)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,7 +108,7 @@ impl Block {
 
     pub fn calculate_hash(&self) -> String {
         let digest = Sha256::digest(self.payload().as_bytes());
-        digest.iter().map(|b| format!("{b:02x}")).collect()
+        to_hex(&digest)
     }
 
     pub fn has_valid_hash(&self) -> bool {
@@ -148,5 +215,26 @@ mod tests {
         chain.add_block(1, vec![Transaction::new("alice", "bob", 10)]);
         chain.blocks[1].transactions[0].amount = 999;
         assert!(!chain.is_valid());
+    }
+
+    #[test]
+    fn verifies_ed25519_transaction_signature() {
+        let key = SigningKey::from_bytes(&[7u8; 32]);
+        let tx = Transaction::sign("alice", "bob", 25, &key);
+        assert!(tx.verify_signature());
+    }
+
+    #[test]
+    fn rejects_modified_signed_transaction() {
+        let key = SigningKey::from_bytes(&[9u8; 32]);
+        let mut tx = Transaction::sign("alice", "bob", 25, &key);
+        tx.amount = 26;
+        assert!(!tx.verify_signature());
+    }
+
+    #[test]
+    fn rejects_malformed_signature_data() {
+        let tx = Transaction::new("alice", "bob", 25);
+        assert!(!tx.verify_signature());
     }
 }
