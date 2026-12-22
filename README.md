@@ -1,2 +1,43 @@
-# santoshi-chain
-Santoshi Chain L2 - MVP scaffold (Solidity L1 contracts, Go sequencer/node, Rust state engine, TypeScript SDK/explorer, React Native wallet)
+# Santoshi Chain
+
+Santoshi Chain is an experimental, independent blockchain prototype written in Rust.
+
+## Current status: v0.1 foundation
+
+Implemented:
+- Deterministic SHA-256 block hashing.
+- Genesis block creation.
+- Proof-of-work mining with configurable prototype difficulty.
+- Sequential block linking and chain validation.
+- A small command-line demo.
+- GitHub Actions checks for formatting, Clippy, tests, and the demo.
+
+Not implemented yet:
+- Cryptographically signed transactions and key management.
+- Account balances, transaction validation, and a consensus/economic policy.
+- Peer-to-peer node networking and chain synchronization.
+- Persistent storage, wallet, and block explorer.
+
+This is an educational test prototype. Do not use it for real funds or production.
+The current demo transaction format is not signed and does not prevent overspending.
+
+## Requirements
+
+- Rust stable toolchain (Cargo included).
+
+## Run locally
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --all-targets
+cargo run --release
+```
+
+## Design notes
+
+The initial prototype uses proof of work only to demonstrate block creation and
+hash-linked validation. It is not a production consensus implementation. Future
+work must add signed transactions, deterministic state transitions, persistence,
+peer networking, adversarial tests, and an independent security review before
+any public-value deployment.
