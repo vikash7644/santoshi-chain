@@ -6,6 +6,7 @@ description = "Experimental proof-of-work blockchain prototype"
 
 [dependencies]
 sha2 = "0.10"
+ed25519-dalek = "2"
 
 [profile.release]
 lto = true
