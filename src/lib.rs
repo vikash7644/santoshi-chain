@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use sha2::{Digest, Sha256};
 
@@ -8,6 +10,7 @@ pub struct Transaction {
     pub from: String,
     pub to: String,
     pub amount: u64,
+    pub nonce: u64,
     pub public_key: String,
     pub signature: String,
 }
@@ -20,19 +23,32 @@ impl Transaction {
             from: from.into(),
             to: to.into(),
             amount,
+            nonce: 0,
             public_key: String::new(),
             signature: String::new(),
         }
     }
 
-    /// Creates a transaction signed by an Ed25519 key.
+    /// Creates a transaction signed with nonce zero for simple examples.
     pub fn sign(
         from: impl Into<String>,
         to: impl Into<String>,
         amount: u64,
         signing_key: &SigningKey,
     ) -> Self {
+        Self::sign_with_nonce(from, to, amount, 0, signing_key)
+    }
+
+    /// Creates a signed transaction with an explicit account nonce.
+    pub fn sign_with_nonce(
+        from: impl Into<String>,
+        to: impl Into<String>,
+        amount: u64,
+        nonce: u64,
+        signing_key: &SigningKey,
+    ) -> Self {
         let mut tx = Self::new(from, to, amount);
+        tx.nonce = nonce;
         tx.public_key = to_hex(signing_key.verifying_key().as_bytes());
         tx.signature = to_hex(&signing_key.sign(&tx.signing_bytes()).to_bytes());
         tx
@@ -46,6 +62,7 @@ impl Transaction {
         .into_bytes()
         .into_iter()
         .chain(self.amount.to_be_bytes())
+        .chain(self.nonce.to_be_bytes())
         .collect()
     }
 
@@ -74,7 +91,7 @@ impl Transaction {
             "{}:{}{}:{}{}:{}:{}:{};",
             self.from.len(), self.from,
             self.to.len(), self.to,
-            self.amount, self.public_key.len(), self.public_key,
+            self.amount, self.nonce, self.public_key.len(), self.public_key,
             self.signature
         ));
     }
@@ -376,5 +393,145 @@ mod pool_tests {
         pool.remove_confirmed(&[first]);
         assert_eq!(pool.len(), 1);
         assert_eq!(pool.pending()[0].id(), second.id());
+    }
+}
+
+
+/// Deterministic account state used to validate balances and prevent replay
+/// or repeated spending by requiring an exact, monotonically increasing nonce.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AccountState {
+    balances: BTreeMap<String, u64>,
+    nonces: BTreeMap<String, u64>,
+}
+
+impl AccountState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds an initial balance. Intended only for explicit test/genesis setup.
+    pub fn set_genesis_balance(
+        &mut self,
+        address: impl Into<String>,
+        amount: u64,
+    ) -> Result<(), &'static str> {
+        let address = address.into();
+        if !address.starts_with("santoshi") || address.len() != 48 {
+            return Err("invalid Santoshi address");
+        }
+        if self.balances.contains_key(&address) {
+            return Err("genesis balance already set");
+        }
+        self.balances.insert(address, amount);
+        Ok(())
+    }
+
+    pub fn balance_of(&self, address: &str) -> u64 {
+        self.balances.get(address).copied().unwrap_or(0)
+    }
+
+    pub fn next_nonce(&self, address: &str) -> u64 {
+        self.nonces.get(address).copied().unwrap_or(0)
+    }
+
+    /// Applies one signed transfer atomically after all checks succeed.
+    pub fn apply_transaction(&mut self, tx: &Transaction) -> Result<(), &'static str> {
+        if !tx.is_valid_transfer() {
+            return Err("invalid signed transaction");
+        }
+        let expected_nonce = self.next_nonce(&tx.from);
+        if tx.nonce != expected_nonce {
+            return Err("incorrect account nonce");
+        }
+        let sender_balance = self.balance_of(&tx.from);
+        if sender_balance < tx.amount {
+            return Err("insufficient balance");
+        }
+        let recipient_balance = self.balance_of(&tx.to);
+        let new_recipient_balance = recipient_balance
+            .checked_add(tx.amount)
+            .ok_or("recipient balance overflow")?;
+        let new_nonce = expected_nonce.checked_add(1)
+            .ok_or("account nonce overflow")?;
+
+        self.balances.insert(tx.from.clone(), sender_balance - tx.amount);
+        self.balances.insert(tx.to.clone(), new_recipient_balance);
+        self.nonces.insert(tx.from.clone(), new_nonce);
+        Ok(())
+    }
+
+    /// Applies a sequence to a cloned state; on any error, no changes are kept.
+    pub fn apply_batch(&mut self, transactions: &[Transaction]) -> Result<(), &'static str> {
+        let mut candidate = self.clone();
+        for tx in transactions {
+            candidate.apply_transaction(tx)?;
+        }
+        *self = candidate;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod account_state_tests {
+    use super::*;
+
+    fn key_and_address(seed: u8) -> (SigningKey, String) {
+        let key = SigningKey::from_bytes(&[seed; 32]);
+        let public_key = to_hex(key.verifying_key().as_bytes());
+        let address = address_from_public_key(&public_key);
+        (key, address)
+    }
+
+    #[test]
+    fn applies_transfer_and_advances_nonce() {
+        let (key, sender) = key_and_address(21);
+        let (_, recipient) = key_and_address(22);
+        let mut state = AccountState::new();
+        state.set_genesis_balance(sender.clone(), 100).unwrap();
+        let tx = Transaction::sign_with_nonce(sender.clone(), recipient.clone(), 35, 0, &key);
+        state.apply_transaction(&tx).unwrap();
+        assert_eq!(state.balance_of(&sender), 65);
+        assert_eq!(state.balance_of(&recipient), 35);
+        assert_eq!(state.next_nonce(&sender), 1);
+    }
+
+    #[test]
+    fn rejects_replay_and_wrong_nonce() {
+        let (key, sender) = key_and_address(23);
+        let (_, recipient) = key_and_address(24);
+        let mut state = AccountState::new();
+        state.set_genesis_balance(sender.clone(), 100).unwrap();
+        let tx = Transaction::sign_with_nonce(sender.clone(), recipient, 10, 0, &key);
+        state.apply_transaction(&tx).unwrap();
+        assert_eq!(state.apply_transaction(&tx), Err("incorrect account nonce"));
+        let wrong = Transaction::sign_with_nonce(sender, "receiver", 10, 7, &key);
+        assert_eq!(state.apply_transaction(&wrong), Err("incorrect account nonce"));
+    }
+
+    #[test]
+    fn rejects_insufficient_funds_without_mutating_state() {
+        let (key, sender) = key_and_address(25);
+        let (_, recipient) = key_and_address(26);
+        let mut state = AccountState::new();
+        state.set_genesis_balance(sender.clone(), 9).unwrap();
+        let tx = Transaction::sign_with_nonce(sender.clone(), recipient.clone(), 10, 0, &key);
+        assert_eq!(state.apply_transaction(&tx), Err("insufficient balance"));
+        assert_eq!(state.balance_of(&sender), 9);
+        assert_eq!(state.balance_of(&recipient), 0);
+        assert_eq!(state.next_nonce(&sender), 0);
+    }
+
+    #[test]
+    fn batch_is_atomic_when_later_transaction_fails() {
+        let (key, sender) = key_and_address(27);
+        let (_, recipient) = key_and_address(28);
+        let mut state = AccountState::new();
+        state.set_genesis_balance(sender.clone(), 10).unwrap();
+        let first = Transaction::sign_with_nonce(sender.clone(), recipient.clone(), 7, 0, &key);
+        let second = Transaction::sign_with_nonce(sender.clone(), recipient, 7, 1, &key);
+        assert_eq!(state.apply_batch(&[first, second]), Err("insufficient balance"));
+        assert_eq!(state.balance_of(&sender), 10);
+        assert_eq!(state.next_nonce(&sender), 0);
     }
 }
