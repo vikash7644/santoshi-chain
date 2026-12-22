@@ -272,3 +272,109 @@ mod tests {
     }
 
 }
+
+
+/// In-memory pending transaction pool for the prototype node.
+/// It rejects malformed/unsigned transactions and duplicate transaction IDs.
+/// Balance and nonce checks are intentionally deferred until state execution exists.
+#[derive(Clone, Debug)]
+pub struct TransactionPool {
+    pending: Vec<Transaction>,
+    capacity: usize,
+}
+
+impl TransactionPool {
+    pub fn new(capacity: usize) -> Self {
+        Self { pending: Vec::new(), capacity }
+    }
+
+    pub fn len(&self) -> usize {
+        self.pending.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pending.is_empty()
+    }
+
+    pub fn pending(&self) -> &[Transaction] {
+        &self.pending
+    }
+
+    pub fn submit(&mut self, transaction: Transaction) -> Result<(), &'static str> {
+        if !transaction.is_valid_transfer() {
+            return Err("invalid transaction signature, sender, or amount");
+        }
+        if self.pending.iter().any(|tx| tx.id() == transaction.id()) {
+            return Err("duplicate transaction");
+        }
+        if self.pending.len() >= self.capacity {
+            return Err("transaction pool is full");
+        }
+        self.pending.push(transaction);
+        Ok(())
+    }
+
+    pub fn remove_confirmed(&mut self, confirmed: &[Transaction]) {
+        self.pending.retain(|pending| {
+            !confirmed.iter().any(|included| included.id() == pending.id())
+        });
+    }
+}
+
+impl Transaction {
+    /// Stable transaction identifier over the signed transaction contents.
+    pub fn id(&self) -> String {
+        let mut bytes = self.signing_bytes();
+        bytes.extend_from_slice(self.public_key.as_bytes());
+        bytes.extend_from_slice(self.signature.as_bytes());
+        to_hex(&Sha256::digest(bytes))
+    }
+}
+
+#[cfg(test)]
+mod pool_tests {
+    use super::*;
+
+    fn signed_tx(seed: u8, amount: u64) -> Transaction {
+        let key = SigningKey::from_bytes(&[seed; 32]);
+        let public_key = to_hex(key.verifying_key().as_bytes());
+        let sender = address_from_public_key(&public_key);
+        Transaction::sign(sender, "santoshi-recipient", amount, &key)
+    }
+
+    #[test]
+    fn pool_accepts_valid_signed_transaction() {
+        let mut pool = TransactionPool::new(10);
+        assert!(pool.submit(signed_tx(11, 5)).is_ok());
+        assert_eq!(pool.len(), 1);
+    }
+
+    #[test]
+    fn pool_rejects_unsigned_and_zero_value_transactions() {
+        let mut pool = TransactionPool::new(10);
+        assert!(pool.submit(Transaction::new("alice", "bob", 5)).is_err());
+        assert!(pool.submit(signed_tx(12, 0)).is_err());
+        assert!(pool.is_empty());
+    }
+
+    #[test]
+    fn pool_rejects_duplicates_and_capacity_overflow() {
+        let mut pool = TransactionPool::new(1);
+        let first = signed_tx(13, 7);
+        assert!(pool.submit(first.clone()).is_ok());
+        assert_eq!(pool.submit(first), Err("duplicate transaction"));
+        assert_eq!(pool.submit(signed_tx(14, 8)), Err("transaction pool is full"));
+    }
+
+    #[test]
+    fn removes_confirmed_transactions() {
+        let mut pool = TransactionPool::new(10);
+        let first = signed_tx(15, 9);
+        let second = signed_tx(16, 10);
+        pool.submit(first.clone()).unwrap();
+        pool.submit(second.clone()).unwrap();
+        pool.remove_confirmed(&[first]);
+        assert_eq!(pool.len(), 1);
+        assert_eq!(pool.pending()[0].id(), second.id());
+    }
+}
